@@ -1713,7 +1713,11 @@ class Daemon:
         message = self.mailboxes.get(OPERATOR).post(
             {
                 "from": container,
-                "kind": "question",
+                # Classified, never assumed. The Approvals/Questions split takes
+                # this from `PendingApproval.to_dict`; the inbox copy must agree
+                # with it, or a permission request shows up as a question twice
+                # over -- once correctly in Approvals, once wrongly in Messages.
+                "kind": _approval_kind(context),
                 "payload": {"id": pending.id, "question": question, "context": context},
             }
         )

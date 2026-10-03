@@ -1804,6 +1804,66 @@ async def test_an_answered_question_is_not_replayed_as_open(daemon, tmp_path):
     assert replayed["payload"]["reason"] == "not yet"
 
 
+async def test_the_inbox_copy_agrees_with_the_approvals_split(daemon, tmp_path):
+    """A permission request must be classified as an approval everywhere.
+
+    The Approvals/Questions split reads `PendingApproval.to_dict`, which
+    classifies from the context. The operator inbox posted its own copy of the
+    same card with the kind hardcoded to "question", so a tool-bearing ask
+    showed up correctly in Approvals *and* wrongly as a question in Messages --
+    two surfaces disagreeing about what one request was.
+    """
+    daemon.register(config("split", tmp_path))
+    c = daemon.containers["split"]
+    c.server = await daemon._serve_container(c)
+
+    # A permission request: the context names a tool.
+    asking = asyncio.ensure_future(
+        request(
+            c.paths.socket,
+            "ask",
+            {
+                "question": "Bash: git push",
+                "context": {"tool": "Bash", "input": {"command": "git push"}},
+            },
+        )
+    )
+    await asyncio.sleep(0.05)
+
+    pending = daemon.pending_approvals()[0]
+    assert pending["kind"] == "approval"
+    inbox_copy = [
+        m
+        for m in daemon.overview()["operator_inbox"]
+        if m["payload"]["id"] == pending["id"]
+    ][-1]
+    assert inbox_copy["kind"] == "approval", (
+        "the inbox copy must not call a permission request a question"
+    )
+
+    daemon.resolve_approval(pending["id"], "deny", "not now")
+    await asyncio.wait_for(asking, timeout=5)
+
+    # Conversation is still conversation: a tool-less ask stays a question,
+    # and the recorded outcome still lands on its inbox copy.
+    asking = asyncio.ensure_future(
+        request(c.paths.socket, "ask", {"question": "which branch?"})
+    )
+    await asyncio.sleep(0.05)
+    pending = daemon.pending_approvals()[0]
+    assert pending["kind"] == "question"
+    inbox_copy = [
+        m
+        for m in daemon.overview()["operator_inbox"]
+        if m["payload"]["id"] == pending["id"]
+    ][-1]
+    assert inbox_copy["kind"] == "question"
+
+    daemon.resolve_approval(pending["id"], "explain", "release")
+    await asyncio.wait_for(asking, timeout=5)
+    assert inbox_copy["payload"].get("decision") in (None, "explain")
+
+
 # ==========================================================================
 # reconnecting to a full-screen TUI
 # ==========================================================================

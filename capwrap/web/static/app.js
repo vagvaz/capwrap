@@ -1955,15 +1955,22 @@ function wireInboxTabs() {
   });
 }
 
-// A question that has been decided -- allowed, denied, timed out, or abandoned
-// because its asker went away.
-function isDecidedQuestion(message) {
+// The operator inbox holds both kinds of card; only their classification
+// differs. Conversation is a question, anything wanting a decision is an
+// approval -- so the inbox must recognise both, or a resolved approval comes
+// back reading as one still waiting.
+function isCardMessage(message) {
   return (
-    message.kind === "question" &&
-    message.payload &&
+    Boolean(message.payload) &&
     typeof message.payload === "object" &&
-    Boolean(message.payload.decision)
+    (message.kind === "question" || message.kind === "approval")
   );
+}
+
+// A card that has been decided -- allowed, denied, timed out, or abandoned
+// because its asker went away.
+function isDecidedCard(message) {
+  return isCardMessage(message) && Boolean(message.payload.decision);
 }
 
 // Whether to show those. Off by default: the inbox is replayed in full on every
@@ -1974,10 +1981,10 @@ let showAnsweredQuestions = false;
 
 function renderMessages() {
   const host = $("messages");
-  const decided = state.messages.filter(isDecidedQuestion);
+  const decided = state.messages.filter(isDecidedCard);
   const visible = showAnsweredQuestions
     ? state.messages
-    : state.messages.filter((m) => !isDecidedQuestion(m));
+    : state.messages.filter((m) => !isDecidedCard(m));
 
   const toggle = $("inbox-history");
   toggle.hidden = decided.length === 0;
@@ -1999,7 +2006,7 @@ function renderMessages() {
     .map((m) => {
       // A question carries its outcome once answered. The inbox is replayed on
       // reload, so without showing that, a decided request looks open again.
-      if (m.kind === "question" && m.payload && typeof m.payload === "object") {
+      if (isCardMessage(m)) {
         const decided = m.payload.decision;
         // An auto-answered question (autonomous mode) is history, not a
         // verdict: it renders muted rather than as an allow/deny outcome.
@@ -2671,7 +2678,7 @@ function handleEvent(event) {
       // on reading as one still waiting until the next reload.
       for (const message of state.messages) {
         if (
-          message.kind === "question" &&
+          isCardMessage(message) &&
           message.payload &&
           message.payload.id === event.id
         ) {
